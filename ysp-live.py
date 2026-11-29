@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ysp-live 替换版 v20261124-anoko10 —— 只走 1080p/2K，源头是 GitHub 项目 ASQ112/ysp-live，分组 8 个、只留 3 轮全过的稳台、/all.txt 分组顺序修好、国内直连线优先
+ysp-live 替换版 v20261124-anoko11 —— 只走 1080p/2K，单源：只拉 GitHub 上那一份清单，不分组，全部频道一个组
 ================================================================
 v5 改动（加台不用再改源码）：
   * 每次拉源走哪里：启动和每 6 小时、以及访问 /refresh 时，
@@ -76,7 +76,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-__version__ = "20261124-anoko10"
+__version__ = "20261124-anoko11"
 # 四川本地台（Guovin 四川频道里的县级台，清单能拉到才留）：
 _SICHUAN_NAMES = {"乐至综合", "井研综合", "名山综合", "荥经综合",
                    "金川新闻综合", "雅安新闻综合", "青川综合"}
@@ -103,12 +103,11 @@ CUSTOM_FILE = BASE_DIR / "custom-channels.txt"
 GITHUB_REPO = "ASQ112/ysp-live"
 REMOTE_SOURCES_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/sources.txt"
 REMOTE_CUSTOM_URL = f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/custom-channels.txt"
+# v11 单源：只拉 GitHub 上那一份清单（live-source.m3u），
+# 不再拉 ANOKO / Guovin / 港台那几个上游——用户要一份单，不要拉几个。
+# 以后加台、换线、删台都由 Phoenix 改仓库里的 live-source.m3u 再推上去。
 DEFAULT_SOURCES = [
     ("https://raw.githubusercontent.com/ASQ112/ysp-live/main/live-source.m3u", ""),
-    ("https://iptv-zb-zy.pages.dev/output/ipv4/result.m3u", ""),
-    ("https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u", "卫视"),
-    ("https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u", "四川频道"),
-    ("https://cdn.jsdelivr.net/gh/sammy0101/hk-iptv-auto@main/hk_live.m3u", ""),
 ]
 CACHE_M3U = BASE_DIR / "live-source-cache.m3u"
 CACHE_TXT = BASE_DIR / "live-source-cache.txt"
@@ -284,7 +283,8 @@ def _rebuild_channels(m3u_text: str) -> None:
         _slugs.clear(); _slugs.update(slugs)
 
 
-GROUP_ORDER = ["央视频道", "卫视频道", "四川频道", "香港频道", "台湾频道", "澳门频道", "凤凰频道", "其他频道"]
+# v11 不分组：全部频道一个组，电视上就是一个平铺的单子
+GROUP_ORDER = ["全部频道"]
 
 
 def _m3u_to_txt(text: str) -> str:
@@ -323,23 +323,8 @@ def _canonical_name(name: str) -> str:
 
 
 def _clean_group(name: str) -> str:
-    """只留 8 个分组，不再用上游那 12 个带 emoji 的乱分组。"""
-    if name in _SICHUAN_NAMES:
-        return "四川频道"
-    if name.startswith("CCTV") or name == "CGTN":
-        return "央视频道"
-    if "凤凰" in name:
-        return "凤凰频道"
-    if "澳门" in name or name.startswith("澳视"):
-        return "澳门频道"
-    if "卫视" in name:
-        return "卫视频道"
-    if any(k in name for k in ("TVB", "翡翠", "明珠", "Viu", "HOY", "RTHK", "港台",
-                                "无线", "無綫", "千禧", "星河", "耀才", "香港", "有线新闻")):
-        return "香港频道"
-    if any(k in name for k in ("TVBS", "台视", "三立", "大立", "八大", "纬来", "人间", "亚洲武侠")):
-        return "台湾频道"
-    return "其他频道"
+    """v11 不分组：不管什么台都进同一个组。"""
+    return "全部频道"
 
 
 def _line_score(url: str) -> int:
