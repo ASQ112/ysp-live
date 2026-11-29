@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ysp-live 替换版 v20261124-anoko7 —— 只走 1080p，源头是 GitHub 项目 ASQ112/ysp-live，防刷上游（8 秒缓存 + 失败退避）
+ysp-live 替换版 v20261124-anoko8 —— 只走 1080p/2K，源头是 GitHub 项目 ASQ112/ysp-live，分组 7 个、重名合并、死台去掉、国内直连线优先
 ================================================================
 v5 改动（加台不用再改源码）：
   * 每次拉源走哪里：启动和每 6 小时、以及访问 /refresh 时，
@@ -76,7 +76,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-__version__ = "20261124-anoko7"
+__version__ = "20261124-anoko8"
 # 防刷上游：播放器几秒就轮询一次清单，每次都去拉上游会把 jdshipin 这类
 # 脆弱的源刷到断连（RemoteDisconnected）。8 秒内直接回上次那份清单。
 PLAYLIST_CACHE_SEC = 8.0
@@ -155,6 +155,40 @@ KNOWN_SLUGS = {
     "东南卫视": "dnws", "广东体育": "gdty", "海峡卫视": "hxws",
 }
 
+# ---------- v8：分组、重名、死台、线路排序 ----------
+# 重名合并：上游三个源对同一个台叫法不一样（翡翠台一个台就有 7 个名字），
+# 这里统一成一个台名，线路全并到一起当备用线。
+_ALIAS_RAW = {
+    "TVB翡翠台": "翡翠台", "TVB翡翠台 1080P": "翡翠台", "翡翠台4K": "翡翠台",
+    "翡翠台北美版": "翡翠台", "华丽翡翠台": "翡翠台", "翡翠台 backup": "翡翠台",
+    "TVB明珠台": "明珠台",
+    "凤凰中文高清": "凤凰中文", "凤凰卫视台": "凤凰中文",
+    "凤凰资讯台": "凤凰资讯", "凤凰资讯高清": "凤凰资讯",
+    "凤凰香港台": "凤凰香港", "凤凰香港高清": "凤凰香港",
+    "RTHK31": "港台电视31", "RTHK32": "港台电视32",
+    "无线新闻": "无线新闻台", "無綫新聞台": "无线新闻台",
+    "TVB无线新闻": "无线新闻台", "TVB无线新闻（备用）": "无线新闻台",
+    "有線新聞台": "有线新闻台",
+    "VIUTV": "ViuTV", "VIUTV1": "ViuTV",
+    "美亚电影台": "美亚电影",
+    "千禧经典台": "千禧经典",
+    "TVB无线星河": "TVB星河",
+}
+# 死台：两轮全量测试都播不了的，直接不进清单（TVB Plus 主清单是空的，J2 和它同线）
+_DROP_RAW = {
+    "CGTN", "TVB Plus", "J2", "千禧经典", "千禧经典台", "TVB生活台",
+    "香港卫视", "星空卫视", "耀才财经", "美亚电影", "美亚电影台",
+    "咪咕视频4K", "咪咕视频4K-2", "福建海峡卫视", "凤凰电影",
+    "TVB无线星河", "TVB星河",
+}
+# 线路排序：用户家里是按 ISP + 域名分流的，国内直连线放前面（不走梯子），
+# 海外 IP 线和 jdshipin/cdn6 这类走梯子的线放后面当备用，1080 线优先。
+_DOMESTIC_HOSTS = ("221.7.", "218.13.", "120.76.", "49.70.", "183.129.", "112.27.",
+                    "58.54.", "124.228.", "101.66.", "112.123.", "110.72.")
+_FOREIGN_HOSTS = ("63.141.", "107.150.", "74.91.", "173.208.", "198.204.", "192.151.",
+                   "204.12.", "104.152.", "38.75.", "38.64.", "153.0.", "61.221.",
+                   "61.10.", "222.223.")
+
 
 def _fetch(url: str, timeout: int = 20) -> str:
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
@@ -206,13 +240,25 @@ def _rebuild_channels(m3u_text: str) -> None:
     for idx, (name, urls) in enumerate(channels.items(), 1):
         if re.match(r"^\d{4}-\d{2}-\d{2}", name) or "更新时间" in meta.get(name, {}).get("group", ""):
             continue  # 源文件第一行的“更新时间”不是频道
+        name = _canonical_name(name)
+        if _norm_name(name) in _DROP_NORM:
+            continue
+        if name in new:  # 合并后重名，线路并到一起
+            for u in urls:
+                if u not in new[name]["urls"]:
+                    new[name]["urls"].append(u)
+            new[name]["urls"] = _sort_urls(new[name]["urls"])
+            new[name]["low"] = new[name]["urls"][0]
+            new[name]["high"] = _pick_high(new[name]["urls"])
+            continue
+        urls = _sort_urls(urls)
         slug = KNOWN_SLUGS.get(name) or _slugify(name) or f"ch{idx:03d}"
         if slug in slugs:  # 重名就加序号
             slug = f"{slug}{idx}"
         slugs[slug] = name
         new[name] = {
             "slug": slug, "urls": urls, "low": urls[0], "high": _pick_high(urls),
-            "group": meta.get(name, {}).get("group", "央视频道"),
+            "group": _clean_group(name),
             "logo": meta.get(name, {}).get("logo", ""),
             "tvg_id": meta.get(name, {}).get("tvg_id", name),
             # --- 双源运行时状态 ---
@@ -227,11 +273,21 @@ def _rebuild_channels(m3u_text: str) -> None:
         _slugs.clear(); _slugs.update(slugs)
 
 
+GROUP_ORDER = ["央视频道", "卫视频道", "香港频道", "台湾频道", "澳门频道", "凤凰频道", "其他频道"]
+
+
 def _m3u_to_txt(text: str) -> str:
-    channels, _ = _parse_m3u_meta(text)
-    out = ["央视频道,#genre#"]
+    channels, meta = _parse_m3u_meta(text)
+    # 按分组出 txt：每组一个 #genre# 头，不再全塞进“央视频道”
+    grouped: dict[str, list[str]] = {g: [] for g in GROUP_ORDER}
     for name, urls in channels.items():
-        out.append(f"{name},{'#'.join(urls[:3])}")
+        g = _clean_group(_canonical_name(name))
+        grouped.setdefault(g, []).append(f"{_canonical_name(name)},{'#'.join(urls[:3])}")
+    out: list[str] = []
+    for g in GROUP_ORDER:
+        if grouped.get(g):
+            out.append(f"{g},#genre#")
+            out.extend(grouped[g])
     return "\n".join(out) + "\n"
 
 
@@ -245,6 +301,54 @@ _TRAD2SIMP = str.maketrans({"電": "电", "視": "视", "無": "无", "綫": "�
 def _norm_name(name: str) -> str:
     """台名归一化：繁体转简体、去空格，港台電視31 和 港台电视31 才认成同一个台。"""
     return name.translate(_TRAD2SIMP).replace(" ", "").replace("　", "")
+
+
+_ALIAS_NORM = {_norm_name(k): v for k, v in _ALIAS_RAW.items()}
+_DROP_NORM = {_norm_name(n) for n in _DROP_RAW}
+
+
+def _canonical_name(name: str) -> str:
+    return _ALIAS_NORM.get(_norm_name(name), name)
+
+
+def _clean_group(name: str) -> str:
+    """只留 7 个分组，不再用上游那 12 个带 emoji 的乱分组。"""
+    if name.startswith("CCTV") or name == "CGTN":
+        return "央视频道"
+    if "凤凰" in name:
+        return "凤凰频道"
+    if "澳门" in name or name.startswith("澳视"):
+        return "澳门频道"
+    if "卫视" in name:
+        return "卫视频道"
+    if any(k in name for k in ("TVB", "翡翠", "明珠", "Viu", "HOY", "RTHK", "港台",
+                                "无线", "無綫", "千禧", "星河", "耀才", "香港", "有线新闻")):
+        return "香港频道"
+    if any(k in name for k in ("TVBS", "台视", "三立", "大立", "八大", "纬来", "人间", "亚洲武侠")):
+        return "台湾频道"
+    return "其他频道"
+
+
+def _line_score(url: str) -> int:
+    """线路排序分：国内直连线 +10（不走梯子），海外 IP 线 -10（要走梯子），
+    jdshipin/cdn6 这类走梯子又爱断的 -5，含 hd/1080 的 +5。"""
+    host = urllib.parse.urlsplit(url).hostname or ""
+    s = 0
+    if any(host.startswith(p) for p in _DOMESTIC_HOSTS):
+        s += 10
+    if "cztv.com" in host or "mgtv.com" in host or host.endswith(".cn"):
+        s += 10
+    if "hd" in url.lower() or "1080" in url:
+        s += 5
+    if any(host.startswith(p) for p in _FOREIGN_HOSTS):
+        s -= 10
+    if "jdshipin.com" in host or "cc.cd" in host or "indevs.in" in host:
+        s -= 5
+    return s
+
+
+def _sort_urls(urls: list[str]) -> list[str]:
+    return sorted(urls, key=_line_score, reverse=True)
 
 
 def _parse_source_lines(text: str) -> list[tuple[str, str]]:
@@ -317,11 +421,14 @@ def _merge_m3u_text(merged: dict, text: str, filt: str = "") -> int:
             continue
         if filt and filt not in name:
             continue
+        name = _canonical_name(name)
+        if _norm_name(name) in _DROP_NORM:
+            continue  # 死台不进清单
         key = _norm_name(name)
         ent = merged.get(key)
         if ent is None:
             merged[key] = {"name": name, "urls": list(urls),
-                           "group": meta.get(name, {}).get("group", "央视频道"),
+                           "group": _clean_group(name),
                            "logo": meta.get(name, {}).get("logo", ""),
                            "tvg_id": meta.get(name, {}).get("tvg_id", name)}
             added += len(urls)
@@ -378,6 +485,8 @@ def refresh_source() -> bool:
             with _lock:
                 _state["last_error"] = last_err
             return False
+    for ent in merged.values():
+        ent["urls"] = _sort_urls(ent["urls"])
     m3u_text = _build_merged_m3u(merged)
     txt_text = _m3u_to_txt(m3u_text)
     _rebuild_channels(m3u_text)
@@ -393,7 +502,7 @@ def refresh_source() -> bool:
         pass
     n_high = sum(1 for c in _channels.values() if c["high"])
     n_ws = sum(1 for c in _channels if "卫视" in c)
-    n_hk = sum(1 for c in _channels.values() if c["group"] in ("🇭🇰香港频道", "Hong Kong", "📡台湾频道", "🎰澳门频道") or "TVB" in c or "Viu" in c)
+    n_hk = sum(1 for c in _channels.values() if c["group"] in ("香港频道", "台湾频道", "澳门频道"))
     log(f"直播源已更新：{len(_channels)} 个频道名，其中 {n_high} 个有高码线路，大陆卫视 {n_ws} 个，香港/台湾/澳门相关 {n_hk} 个，CCTV-5: {'有' if 'CCTV-5' in _channels else '无'}")
     return True
 
@@ -429,13 +538,17 @@ def _fetch_upstream_playlist(url: str, timeout: int = 15):
                 if "hev1" in tag or "hvc1" in tag:
                     continue
                 bw = re.search(r"BANDWIDTH=(\d+)", tag)
-                variants.append((int(bw.group(1)) if bw else 0, uri))
+                res = re.search(r"RESOLUTION=(\d+)x(\d+)", tag)
+                w = int(res.group(1)) if res else 0
+                variants.append((int(bw.group(1)) if bw else 0, w, uri))
         if not variants:
             # 只有 HEVC 可选（或主清单本身就是 HEVC）就报出来，让上层换下一条线
             if any("#EXT-X-STREAM-INF:" in s and ("hev1" in s or "hvc1" in s) for s in lines):
                 raise RuntimeError("HEVC only, no H.264 variant (老盒子解不了)")
             break
-        best = max(variants, key=lambda x: x[0])[1]
+        # 强制 1080/2K：先挑 1920 或 2560 宽的，没有再挑 BANDWIDTH 最大的
+        preferred = [v for v in variants if v[1] in (1920, 2560)]
+        best = max(preferred or variants, key=lambda x: x[0])[2]
         url = urllib.parse.urljoin(url, best)
         text = _fetch(url, timeout=timeout)
     lines = [s.strip() for s in text.splitlines() if s.strip()]
