@@ -103,3 +103,12 @@ python3 ysp-live.py
 - 修了两个漏：现在按顺序试这台的所有线（以前只试低码+高码，明珠台、
   内蒙古、宁夏这种第 3、5 条线能播的也被判死）；HEVC 线直接跳过，
   老盒子解不了，免得又有声无画面；过滤了 264788.xyz 空清单线。
+
+## v6 改了什么（2026-11-29 20:10，GitHub 版）
+
+- 源头改成 GitHub 项目 ASQ112/ysp-live（公开）。
+- 每次刷新先去 GitHub 拉 sources.txt / custom-channels.txt，拉不到才用本地文件；
+  第一顺位是项目里的 live-source.m3u（本项目维护的合并清单），后面 ANOKO /
+  Guovin 卫视 / hk-iptv-auto 只做补充。
+- 以后加台、换线、修死台，我直接在 GitHub 上改，你这边访问 /refresh 或等
+  6 小时自动刷新就生效，不用换包。
