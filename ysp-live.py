@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ysp-live 替换版 v20261124-anoko6 —— 只走 1080p，源头是 GitHub 项目 ASQ112/ysp-live
+ysp-live 替换版 v20261124-anoko7 —— 只走 1080p，源头是 GitHub 项目 ASQ112/ysp-live，防刷上游（8 秒缓存 + 失败退避）
 ================================================================
 v5 改动（加台不用再改源码）：
   * 每次拉源走哪里：启动和每 6 小时、以及访问 /refresh 时，
@@ -76,7 +76,11 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-__version__ = "20261124-anoko6"
+__version__ = "20261124-anoko7"
+# 防刷上游：播放器几秒就轮询一次清单，每次都去拉上游会把 jdshipin 这类
+# 脆弱的源刷到断连（RemoteDisconnected）。8 秒内直接回上次那份清单。
+PLAYLIST_CACHE_SEC = 8.0
+# 后台刷失败一次就等 30 秒再试，别 10 秒一次死磕
 BASE_DIR = Path(__file__).resolve().parent
 
 M3U_SOURCES = [
@@ -411,10 +415,10 @@ def _load_snapshot() -> None:
 
 
 # ---------- 取流：低码 / 高码 ----------
-def _fetch_upstream_playlist(url: str):
+def _fetch_upstream_playlist(url: str, timeout: int = 15):
     """拉一条上游 m3u8，返回 (segments, targetduration)。
     segments: [(dur, 绝对地址), ...]。空清单抛 RuntimeError('empty m3u8')，和原版日志一致。"""
-    text = _fetch(url, timeout=15)
+    text = _fetch(url, timeout=timeout)
     # 主清单（多码率）就挑 BANDWIDTH 最大的那路，和原版 highest_muxed_variant 一样，
     # 但跳过 HEVC（hev1/hvc1）：老盒子硬解不了 HEVC，会有声无画面，只挑 H.264（avc1）
     for _ in range(4):
@@ -433,7 +437,7 @@ def _fetch_upstream_playlist(url: str):
             break
         best = max(variants, key=lambda x: x[0])[1]
         url = urllib.parse.urljoin(url, best)
-        text = _fetch(url, timeout=15)
+        text = _fetch(url, timeout=timeout)
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     if "#EXTM3U" not in text:
         raise RuntimeError("empty m3u8")
@@ -468,7 +472,8 @@ def _try_any(ch: dict):
     last_err = ""
     for i, url in enumerate(ch["urls"]):
         try:
-            segs, target, first = _fetch_upstream_playlist(url)
+            # 第一条线给 15 秒，后面的备用线只给 10 秒：死台别拖太久
+            segs, target, first = _fetch_upstream_playlist(url, timeout=15 if i == 0 else 10)
         except Exception as e:
             last_err = f"{type(e).__name__}: {e}"
             continue
@@ -548,12 +553,16 @@ def _background(ch: dict) -> None:
     """后台线程：每 10 秒刷一次当前源；开着自动升码时，换台 10 秒后预取高码。"""
     name, slug = ch["slug"], ch["slug"]
     if not AUTO_HIGH:
-        # 高码已关：只刷低码，不预取高码
+        # 高码已关：只刷低码，不预取高码；刷失败就等 30 秒再试，别死磕
         while time.time() - ch["last_access"] < 120:
             time.sleep(10)
             if time.time() - ch["last_access"] >= 120:
                 break
-            _try_low(ch)
+            if time.time() - ch["last_ok"] < PLAYLIST_CACHE_SEC:
+                continue
+            ok = _try_low(ch)
+            if not ok:
+                time.sleep(20)
         return
     # 等防抖结束再预取高码
     time.sleep(max(0.0, ZAP_DEBOUNCE))
@@ -593,6 +602,10 @@ def _serve_channel(ch: dict):
         ch["bg_started"] = True
         ch["zap_time"] = now
         threading.Thread(target=_background, args=(ch,), daemon=True).start()
+    # 8 秒内拉过就直接回上次那份清单：播放器轮询很勤，每次都拉上游
+    # 会把 jdshipin 这类脆弱的源刷到断连（RemoteDisconnected）
+    if ch.get("published") and now - ch["last_ok"] < PLAYLIST_CACHE_SEC:
+        return ch["published"], ch["timeline_source"] or "low"
     elapsed = now - ch["zap_time"]
     # 0) 高码已关（默认）：只走低码，低码丢了就按顺序试所有备用线
     if not AUTO_HIGH:
