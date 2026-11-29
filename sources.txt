@@ -1,0 +1,7 @@
+# 直播源列表：一行一个地址，| 后面是只取含这些字的台
+# 第一行是本项目维护的合并清单（GitHub 上随时更新），后面是上游源，用来补新台新线
+# 改这个文件 + 访问 /refresh 就生效，不用改代码、不用重启
+https://raw.githubusercontent.com/ASQ112/ysp-live/main/live-source.m3u
+https://iptv-zb-zy.pages.dev/output/ipv4/result.m3u
+https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u | 卫视
+https://cdn.jsdelivr.net/gh/sammy0101/hk-iptv-auto@main/hk_live.m3u

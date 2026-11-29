@@ -1,0 +1,6 @@
+# 自加频道 —— 想加一个台就加一行，不用改 ysp-live.py
+# 格式：台名,地址（地址要是 m3u8 直播流）
+# 改完访问一次 /refresh 就生效，不用重启。
+# 例子（已验证能出清单）：
+# 有线新闻台,http://61.10.2.141/live_freedirect/freehd209_h.live/playlist.m3u8
+有线新闻台,http://61.10.2.141/live_freedirect/freehd209_h.live/playlist.m3u8
