@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ysp-live 替换版 v20261124-anoko8 —— 只走 1080p/2K，源头是 GitHub 项目 ASQ112/ysp-live，分组 7 个、重名合并、死台去掉、国内直连线优先
+ysp-live 替换版 v20261124-anoko9 —— 只走 1080p/2K，源头是 GitHub 项目 ASQ112/ysp-live，分组 8 个（+四川频道）、重名合并、死台去掉、国内直连线优先
 ================================================================
 v5 改动（加台不用再改源码）：
   * 每次拉源走哪里：启动和每 6 小时、以及访问 /refresh 时，
@@ -76,7 +76,10 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-__version__ = "20261124-anoko8"
+__version__ = "20261124-anoko9"
+# 四川本地台（Guovin 四川频道里的县级台，清单能拉到才留）：
+_SICHUAN_NAMES = {"乐至综合", "井研综合", "名山综合", "荥经综合",
+                   "金川新闻综合", "雅安新闻综合", "青川综合"}
 # 防刷上游：播放器几秒就轮询一次清单，每次都去拉上游会把 jdshipin 这类
 # 脆弱的源刷到断连（RemoteDisconnected）。8 秒内直接回上次那份清单。
 PLAYLIST_CACHE_SEC = 8.0
@@ -104,6 +107,7 @@ DEFAULT_SOURCES = [
     ("https://raw.githubusercontent.com/ASQ112/ysp-live/main/live-source.m3u", ""),
     ("https://iptv-zb-zy.pages.dev/output/ipv4/result.m3u", ""),
     ("https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u", "卫视"),
+    ("https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u", "四川频道"),
     ("https://cdn.jsdelivr.net/gh/sammy0101/hk-iptv-auto@main/hk_live.m3u", ""),
 ]
 CACHE_M3U = BASE_DIR / "live-source-cache.m3u"
@@ -180,6 +184,8 @@ _DROP_RAW = {
     "香港卫视", "星空卫视", "耀才财经", "美亚电影", "美亚电影台",
     "咪咕视频4K", "咪咕视频4K-2", "福建海峡卫视", "凤凰电影",
     "TVB无线星河", "TVB星河",
+    # 四川频道里清单拉不到的两个（剑阁、广元公共，2026-11-29 实测断连）
+    "剑阁综合", "广元公共",
 }
 # 线路排序：用户家里是按 ISP + 域名分流的，国内直连线放前面（不走梯子），
 # 海外 IP 线和 jdshipin/cdn6 这类走梯子的线放后面当备用，1080 线优先。
@@ -273,7 +279,7 @@ def _rebuild_channels(m3u_text: str) -> None:
         _slugs.clear(); _slugs.update(slugs)
 
 
-GROUP_ORDER = ["央视频道", "卫视频道", "香港频道", "台湾频道", "澳门频道", "凤凰频道", "其他频道"]
+GROUP_ORDER = ["央视频道", "卫视频道", "四川频道", "香港频道", "台湾频道", "澳门频道", "凤凰频道", "其他频道"]
 
 
 def _m3u_to_txt(text: str) -> str:
@@ -312,7 +318,9 @@ def _canonical_name(name: str) -> str:
 
 
 def _clean_group(name: str) -> str:
-    """只留 7 个分组，不再用上游那 12 个带 emoji 的乱分组。"""
+    """只留 8 个分组，不再用上游那 12 个带 emoji 的乱分组。"""
+    if name in _SICHUAN_NAMES:
+        return "四川频道"
     if name.startswith("CCTV") or name == "CGTN":
         return "央视频道"
     if "凤凰" in name:
@@ -419,7 +427,8 @@ def _merge_m3u_text(merged: dict, text: str, filt: str = "") -> int:
     for name, urls in channels.items():
         if re.match(r"^\d{4}-\d{2}-\d{2}", name) or "更新时间" in meta.get(name, {}).get("group", ""):
             continue
-        if filt and filt not in name:
+        # 过滤字匹配台名或原分组（“四川频道”这种按分组取的才筛得出来）
+        if filt and filt not in name and filt not in meta.get(name, {}).get("group", ""):
             continue
         name = _canonical_name(name)
         if _norm_name(name) in _DROP_NORM:

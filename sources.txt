@@ -4,4 +4,5 @@
 https://raw.githubusercontent.com/ASQ112/ysp-live/main/live-source.m3u
 https://iptv-zb-zy.pages.dev/output/ipv4/result.m3u
 https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u | 卫视
+https://raw.githubusercontent.com/Guovin/iptv-api/gd/output/ipv4/result.m3u | 四川频道
 https://cdn.jsdelivr.net/gh/sammy0101/hk-iptv-auto@main/hk_live.m3u
