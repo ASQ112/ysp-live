@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-ysp-live 替换版 v20261124-anoko9 —— 只走 1080p/2K，源头是 GitHub 项目 ASQ112/ysp-live，分组 8 个（+四川频道）、重名合并、死台去掉、国内直连线优先
+ysp-live 替换版 v20261124-anoko10 —— 只走 1080p/2K，源头是 GitHub 项目 ASQ112/ysp-live，分组 8 个、只留 3 轮全过的稳台、/all.txt 分组顺序修好、国内直连线优先
 ================================================================
 v5 改动（加台不用再改源码）：
   * 每次拉源走哪里：启动和每 6 小时、以及访问 /refresh 时，
@@ -76,7 +76,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-__version__ = "20261124-anoko9"
+__version__ = "20261124-anoko10"
 # 四川本地台（Guovin 四川频道里的县级台，清单能拉到才留）：
 _SICHUAN_NAMES = {"乐至综合", "井研综合", "名山综合", "荥经综合",
                    "金川新闻综合", "雅安新闻综合", "青川综合"}
@@ -174,9 +174,8 @@ _ALIAS_RAW = {
     "TVB无线新闻": "无线新闻台", "TVB无线新闻（备用）": "无线新闻台",
     "有線新聞台": "有线新闻台",
     "VIUTV": "ViuTV", "VIUTV1": "ViuTV",
-    "美亚电影台": "美亚电影",
-    "千禧经典台": "千禧经典",
-    "TVB无线星河": "TVB星河",
+    # 注意：美亚电影、千禧经典、TVB星河是死台，已在 _DROP_RAW 里删，
+    # 别再往这里加它们的别名（v9 自检发现的表脏问题）。
 }
 # 死台：两轮全量测试都播不了的，直接不进清单（TVB Plus 主清单是空的，J2 和它同线）
 _DROP_RAW = {
@@ -186,6 +185,12 @@ _DROP_RAW = {
     "TVB无线星河", "TVB星河",
     # 四川频道里清单拉不到的两个（剑阁、广元公共，2026-11-29 实测断连）
     "剑阁综合", "广元公共",
+    # v10 稳定性测试（2026-11-29 21:12-21:16，三轮，每轮 91 个台全试）：
+    # 0/3 全挂：ViuTV（空清单）、澳门卫视（断连）；
+    # 1-2/3 时好时坏：凤凰中文、TVB娱乐新闻台、亚洲武侠、广东珠江、澳视卫星。
+    # 用户只留稳台，这 7 个全去掉。
+    "ViuTV", "澳门卫视", "凤凰中文", "TVB娱乐新闻台",
+    "亚洲武侠", "广东珠江", "澳视卫星",
 }
 # 线路排序：用户家里是按 ISP + 域名分流的，国内直连线放前面（不走梯子），
 # 海外 IP 线和 jdshipin/cdn6 这类走梯子的线放后面当备用，1080 线优先。
@@ -861,8 +866,13 @@ class Handler(BaseHTTPRequestHandler):
             groups: dict[str, list] = {}
             for name, c in _channels.items():
                 groups.setdefault(c["group"], []).append((name, c["slug"]))
+            # v10 修：之前按频道出现顺序出分组，卫视/四川跑到最后；
+            # 现在固定按 GROUP_ORDER 出，不在表里的组（比如自加频道）放最后
             lines = []
-            for gname, chs in groups.items():
+            for gname in GROUP_ORDER + [g for g in groups if g not in GROUP_ORDER]:
+                chs = groups.get(gname)
+                if not chs:
+                    continue
                 lines.append(f"{gname},#genre#")
                 for name, slug in chs:
                     lines.append(f"{name},{proto}://{host}/{slug}.m3u8")
