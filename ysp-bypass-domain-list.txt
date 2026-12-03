@@ -1,7 +1,2 @@
-ysp.cctv.cn
 bkliveinfo.ysp.cctv.cn
 jacc.ysp.cctv.cn
-bklive-dtocnc-cdn.ysp.cctv.cn
-live-dtocnc-cdn.ysp.cctv.cn
-bkoutlivecloud-cdn.ysp.cctv.cn
-outlivecloud-cdn.ysp.cctv.cn
